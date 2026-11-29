@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Kitty Merge!</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  body {
+    background: #FFF0F5;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    color: #5A4A42;
+    overflow: hidden;
+  }
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    width: 360px;
+    margin-bottom: 10px;
+    background: #FFFFFF;
+    padding: 10px 18px;
+    border-radius: 20px;
+    box-shadow: 0 4px 12px rgba(255, 182, 193, 0.3);
+  }
+  .title { font-size: 20px; font-weight: 800; color: #FF758F; }
+  .stats { display: flex; gap: 14px; align-items: center; font-weight: 700; font-size: 15px; }
+  .next-box {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: #FFF5F7;
+    padding: 4px 10px;
+    border-radius: 12px;
+  }
+  .game-wrapper {
+    position: relative;
+    border-radius: 24px;
+    padding: 8px;
+    background: #FFC2D1;
+    box-shadow: 0 10px 25px rgba(255, 117, 143, 0.25);
+  }
+  canvas {
+    display: block;
+    background: #FFF9FB;
+    border-radius: 18px;
+    cursor: pointer;
+    touch-action: none;
+  }
+  .overlay {
+    position: absolute;
+    inset: 8px;
+    background: rgba(255, 249, 251, 0.92);
+    border-radius: 18px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s;
+  }
+  .overlay.active { opacity: 1; pointer-events: auto; }
+  .overlay h2 { font-size: 28px; color: #FF4D6D; }
+  .overlay p { font-size: 18px; font-weight: 600; }
+  button {
+    background: #FF758F;
+    color: white;
+    border: none;
+    padding: 12px 28px;
+    font-size: 16px;
+    font-weight: 700;
+    border-radius: 50px;
+    cursor: pointer;
+    box-shadow: 0 4px 10px rgba(255, 117, 143, 0.4);
+    transition: transform 0.1s;
+  }
+  button:active { transform: scale(0.95); }
+  .legend {
+    margin-top: 10px;
+    font-size: 12px;
+    color: #8C7A72;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="title">🐱 Kitty Merge</div>
+  <div class="stats">
+    <div>Score: <span id="score">0</span></div>
+    <div class="next-box">
+      <span>Next:</span>
+      <canvas id="nextCanvas" width="32" height="32"></canvas>
+    </div>
+  </div>
+</div>
+
+<div class="game-wrapper">
+  <canvas id="gameCanvas" width="344" height="500"></canvas>
+  <div class="overlay" id="gameOverOverlay">
+    <h2>Box Full! 🐾</h2>
+    <p>Final Score: <span id="finalScore">0</span></p>
+    <button onclick="resetGame()">Play Again</button>
+  </div>
+</div>
+
+<div class="legend">Tap or click anywhere to drop • Match identical kitties to evolve!</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const nextCanvas = document.getElementById('nextCanvas');
+const nextCtx = nextCanvas.getContext('2d');
+const scoreEl = document.getElementById('score');
+const finalScoreEl = document.getElementById('finalScore');
+const overlay = document.getElementById('gameOverOverlay');
+
+const W = canvas.width;
+const H = canvas.height;
+const DANGER_Y = 85;
+const GRAVITY = 0.35;
+const FRICTION = 0.985;
+const BOUNCE = 0.25;
+
+// 9 Cute Kitty Tiers inspired by the vector icon sheets
+const CAT_TYPES = [
+  { r: 18, body: '#FFFDF5', ear: '#FFD6BA', stripe: null,      pattern: 'none',   mouth: 'w',      score: 2  }, // 0: Cream Kitten
+  { r: 24, body: '#E5E7EB', ear: '#F4ACB7', stripe: '#9CA3AF', pattern: 'tabby',  mouth: 'tongue', score: 4  }, // 1: Silver Tabby
+  { r: 30, body: '#F4A261', ear: '#E76F51', stripe: '#D65A31', pattern: 'tabby',  mouth: 'caret',  score: 8  }, // 2: Ginger Cat
+  { r: 37, body: '#A47E5C', ear: '#7F5539', stripe: '#7F5539', pattern: 'hood',   mouth: 'dot',    score: 16 }, // 3: Siamese Choco
+  { r: 44, body: '#4A4E69', ear: '#F4ACB7', stripe: '#9A8C98', pattern: 'bib',    mouth: 'w',      score: 32 }, // 4: Tuxedo Gray
+  { r: 52, body: '#FFE169', ear: '#F4ACB7', stripe: '#F4A261', pattern: 'tabby',  mouth: 'w',      score: 64 }, // 5: Golden Blonde
+  { r: 60, body: '#8D7B74', ear: '#F4ACB7', stripe: '#6D5D57', pattern: 'half',   mouth: 'dot',    score: 128}, // 6: Split Mocha
+  { r: 69, body: '#2B2D42', ear: '#F4ACB7', stripe: '#8D99AE', pattern: 'mask',   mouth: 'grin',   score: 256}, // 7: Midnight Bandit
+  { r: 79, body: '#FFFFFF', ear: '#FFB5A7', stripe: '#FF9E00', pattern: 'calico', mouth: 'w',      score: 512}  // 8: Giant Calico King
+];
+
+let cats = [];
+let particles = [];
+let score = 0;
+let dropX = W / 2;
+let currentType = 0;
+let nextType = 1;
+let canDrop = true;
+let gameOver = false;
+let dangerTimer = 0;
+
+// Simple Web Audio Pop/Meow Synthesizer
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playTone(freq, type = 'sine', duration = 0.12) {
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+  osc.frequency.exponentialRampToValueAtTime(freq * 1.4, audioCtx.currentTime + duration);
+  gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + duration);
+}
+
+// Vector Kawaii Cat Renderer
+function drawKitty(c, x, y, r, typeIdx, angle = 0) {
+  const t = CAT_TYPES[typeIdx];
+  c.save();
+  c.translate(x, y);
+  c.rotate(angle);
+
+  // Ears
+  const drawEar = (dir) => {
+    c.beginPath();
+    c.moveTo(dir * r * 0.35, -r * 0.65);
+    c.quadraticCurveTo(dir * r * 0.85, -r * 1.15, dir * r * 0.88, -r * 0.35);
+    c.closePath();
+    c.fillStyle = t.pattern === 'calico' && dir === 1 ? '#2B2D42' : t.body;
+    c.fill();
+    c.lineWidth = Math.max(1.5, r * 0.04);
+    c.strokeStyle = 'rgba(0,0,0,0.08)';
+    c.stroke();
+
+    // Inner Ear
+    c.beginPath();
+    c.moveTo(dir * r * 0.45, -r * 0.65);
+    c.quadraticCurveTo(dir * r * 0.74, -r * 0.96, dir * r * 0.76, -r * 0.45);
+    c.closePath();
+    c.fillStyle = t.ear;
+    c.fill();
+  };
+  drawEar(-1);
+  drawEar(1);
+
+  // Chubby Squircle/Round Head
+  c.beginPath();
+  c.ellipse(0, r * 0.04, r * 0.98, r * 0.88, 0, 0, Math.PI * 2);
+  c.fillStyle = t.body;
+  c.fill();
+
+  // Clip patterns inside head
+  c.save();
+  c.clip();
+
+  if (t.pattern === 'hood') {
+    c.beginPath();
+    c.ellipse(0, r * 0.06, r * 0.78, r * 0.68, 0, 0, Math.PI * 2);
+    c.fillStyle = t.stripe;
+    c.fill();
+  } else if (t.pattern === 'bib' || t.pattern === 'mask') {
+    c.beginPath();
+    c.ellipse(0, r * 0.55, r * 0.65, r * 0.52, 0, 0, Math.PI * 2);
+    c.fillStyle = t.stripe;
+    c.fill();
+  } else if (t.pattern === 'half') {
+    c.fillStyle = t.stripe;
+    c.fillRect(-r, -r, r, r * 2);
+  } else if (t.pattern === 'calico') {
+    c.beginPath();
+    c.arc(-r * 0.55, -r * 0.45, r * 0.55, 0, Math.PI * 2);
+    c.fillStyle = t.stripe;
+    c.fill();
+    c.beginPath();
+    c.arc(r * 0.65, -r * 0.35, r * 0.45, 0, Math.PI * 2);
+    c.fillStyle = '#2B2D42';
+    c.fill();
+  }
+
+  // Forehead Tabby Stripes
+  if (t.pattern === 'tabby' || t.pattern === 'calico') {
+    c.fillStyle = t.stripe;
+    [-0.22, 0, 0.22].forEach((offset, i) => {
+      c.beginPath();
+      c.roundRect(offset * r - r * 0.05, -r * 0.85, r * 0.1, i === 1 ? r * 0.32 : r * 0.24, r * 0.05);
+      c.fill();
+    });
+  }
+  c.restore();
+
+  // Subtle Outline
+  c.beginPath();
+  c.ellipse(0, r * 0.04, r * 0.98, r * 0.88, 0, 0, Math.PI * 2);
+  c.lineWidth = Math.max(1.5, r * 0.04);
+  c.strokeStyle = 'rgba(90, 74, 66, 0.15)';
+  c.stroke();
+
+  // Big Glossy Kawaii Eyes
+  const eyeX = r * 0.38;
+  const eyeY = r * 0.08;
+  const eyeR = r * 0.14;
+  [-1, 1].forEach(dir => {
+    c.beginPath();
+    c.arc(dir * eyeX, eyeY, eyeR, 0, Math.PI * 2);
+    c.fillStyle = '#1E1B18';
+    c.fill();
+
+    // Eye Sparkle
+    c.beginPath();
+    c.arc(dir * eyeX - eyeR * 0.3, eyeY - eyeR * 0.3, eyeR * 0.35, 0, Math.PI * 2);
+    c.fillStyle = '#FFFFFF';
+    c.fill();
+  });
+
+  // Rosy Cheeks
+  [-1, 1].forEach(dir => {
+    c.beginPath();
+    c.ellipse(dir * r * 0.56, r * 0.25, r * 0.14, r * 0.08, 0, 0, Math.PI * 2);
+    c.fillStyle = 'rgba(255, 133, 161, 0.55)';
+    c.fill();
+  });
+
+  // Cute Nose & Mouth
+  const strokeCol = (t.pattern === 'mask' || t.pattern === 'bib') ? '#FFFFFF' : '#3D312E';
+  c.fillStyle = '#FF85A1';
+  c.beginPath();
+  c.ellipse(0, r * 0.16, r * 0.07, r * 0.045, 0, 0, Math.PI * 2);
+  c.fill();
+
+  c.strokeStyle = strokeCol;
+  c.lineWidth = Math.max(1.3, r * 0.045);
+  c.lineCap = 'round';
+  c.beginPath();
+  if (t.mouth === 'w' || t.mouth === 'tongue' || t.mouth === 'grin') {
+    c.arc(-r * 0.08, r * 0.23, r * 0.08, 0, Math.PI);
+    c.moveTo(0, r * 0.23);
+    c.arc(r * 0.08, r * 0.23, r * 0.08, 0, Math.PI);
+    c.stroke();
+    if (t.mouth === 'tongue') {
+      c.fillStyle = '#FF758F';
+      c.beginPath();
+      c.arc(0, r * 0.31, r * 0.06, 0, Math.PI);
+      c.fill();
+    }
+  } else if (t.mouth === 'caret') {
+    c.moveTo(-r * 0.09, r * 0.3);
+    c.lineTo(0, r * 0.22);
+    c.lineTo(r * 0.09, r * 0.3);
+    c.stroke();
+  }
+
+  // Whiskers
+  c.strokeStyle = 'rgba(90, 74, 66, 0.45)';
+  c.lineWidth = Math.max(1, r * 0.03);
+  [-1, 1].forEach(dir => {
+    [-0.04, 0.08].forEach(wy => {
+      c.beginPath();
+      c.moveTo(dir * r * 0.78, r * (0.14 + wy));
+      c.lineTo(dir * r * 1.12, r * (0.11 + wy * 1.6));
+      c.stroke();
+    });
+  });
+
+  c.restore();
+}
+
+function drawNextPreview() {
+  nextCtx.clearRect(0, 0, 32, 32);
+  drawKitty(nextCtx, 16, 17, 13, nextType);
+}
+
+function spawnParticles(x, y, color) {
+  for (let i = 0; i < 12; i++) {
+    const a = (Math.PI * 2 * i) / 12;
+    const speed = 2 + Math.random() * 3;
+    particles.push({
+      x, y,
+      vx: Math.cos(a) * speed,
+      vy: Math.sin(a) * speed,
+      life: 1,
+      color
+    });
+  }
+}
+
+function dropKitty() {
+  if (!canDrop || gameOver) return;
+  const r = CAT_TYPES[currentType].r;
+  const clampedX = Math.max(r + 4, Math.min(W - r - 4, dropX));
+  cats.push({
+    x: clampedX,
+    y: 42,
+    vx: (Math.random() - 0.5) * 0.5,
+    vy: 2,
+    r: r,
+    type: currentType,
+    angle: 0,
+    vAngle: 0,
+    age: 0
+  });
+  playTone(320 + currentType * 40, 'triangle', 0.1);
+  canDrop = false;
+  currentType = nextType;
+  nextType = Math.floor(Math.random() * 4); // Drop first 4 tiers only
+  drawNextPreview();
+  setTimeout(() => { canDrop = true; }, 420);
+}
+
+function updatePhysics() {
+  if (gameOver) return;
+
+  // Apply gravity & wall bounds
+  for (let c of cats) {
+    c.age++;
+    c.vy += GRAVITY;
+    c.vx *= FRICTION;
+    c.vy *= FRICTION;
+    c.x += c.vx;
+    c.y += c.vy;
+    c.angle += c.vx * 0.025;
+
+    if (c.x - c.r < 0) { c.x = c.r; c.vx *= -BOUNCE; }
+    if (c.x + c.r > W) { c.x = W - c.r; c.vx *= -BOUNCE; }
+    if (c.y + c.r > H) {
+      c.y = H - c.r;
+      c.vy *= -BOUNCE;
+      if (Math.abs(c.vy) < 0.4) c.vy = 0;
+    }
+  }
+
+  // Iterative circle collision & merging
+  let mergedIndices = new Set();
+  let newCats = [];
+
+  for (let step = 0; step < 4; step++) {
+    for (let i = 0; i < cats.length; i++) {
+      if (mergedIndices.has(i)) continue;
+      for (let j = i + 1; j < cats.length; j++) {
+        if (mergedIndices.has(j)) continue;
+        const a = cats[i];
+        const b = cats[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dist = Math.hypot(dx, dy);
+        const minDist = a.r + b.r;
+
+        if (dist < minDist && dist > 0) {
+          // Merge identical kitties!
+          if (a.type === b.type && a.type < CAT_TYPES.length - 1) {
+            mergedIndices.add(i);
+            mergedIndices.add(j);
+            const nextTier = a.type + 1;
+            const mx = (a.x + b.x) / 2;
+            const my = (a.y + b.y) / 2;
+            newCats.push({
+              x: mx,
+              y: my,
+              vx: 0,
+              vy: -1.5,
+              r: CAT_TYPES[nextTier].r,
+              type: nextTier,
+              angle: 0,
+              vAngle: 0,
+              age: 20
+            });
+            score += CAT_TYPES[nextTier].score;
+            scoreEl.textContent = score;
+            spawnParticles(mx, my, '#FF758F');
+            playTone(440 + nextTier * 65, 'sine', 0.18);
+            break;
+          }
+
+          // Elastic separation
+          const overlap = (minDist - dist) * 0.5;
+          const nx = dx / dist;
+          const ny = dy / dist;
+          a.x -= nx * overlap;
+          a.y -= ny * overlap;
+          b.x += nx * overlap;
+          b.y += ny * overlap;
+
+          const rvx = b.vx - a.vx;
+          const rvy = b.vy - a.vy;
+          const velAlongNormal = rvx * nx + rvy * ny;
+          if (velAlongNormal < 0) {
+            const impulse = -(1 + BOUNCE) * velAlongNormal * 0.5;
+            a.vx -= impulse * nx;
+            a.vy -= impulse * ny;
+            b.vx += impulse * nx;
+            b.vy += impulse * ny;
+          }
+        }
+      }
+    }
+  }
+
+  if (mergedIndices.size > 0) {
+    cats = cats.filter((_, idx) => !mergedIndices.has(idx)).concat(newCats);
+  }
+
+  // Danger line check
+  let breaching = false;
+  for (let c of cats) {
+    if (c.age > 55 && c.y - c.r < DANGER_Y) {
+      breaching = true;
+      break;
+    }
+  }
+  if (breaching) {
+    dangerTimer++;
+    if (dangerTimer > 90) {
+      gameOver = true;
+      finalScoreEl.textContent = score;
+      overlay.classList.add('active');
+      playTone(220, 'sawtooth', 0.3);
+    }
+  } else {
+    dangerTimer = Math.max(0, dangerTimer - 2);
+  }
+
+  // Update particles
+  for (let p of particles) {
+    p.x += p.vx;
+    p.y += p.vy;
+    p.life -= 0.04;
+  }
+  particles = particles.filter(p => p.life > 0);
+}
+
+function render() {
+  ctx.clearRect(0, 0, W, H);
+
+  // Dashed Danger Line
+  ctx.save();
+  ctx.strokeStyle = dangerTimer > 0 ? `rgba(255, 77, 109, ${0.4 + Math.sin(Date.now() * 0.02) * 0.4})` : 'rgba(255, 117, 143, 0.35)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 6]);
+  ctx.beginPath();
+  ctx.moveTo(0, DANGER_Y);
+  ctx.lineTo(W, DANGER_Y);
+  ctx.stroke();
+  ctx.restore();
+
+  // Drop Guide & Preview Kitty
+  if (canDrop && !gameOver) {
+    const r = CAT_TYPES[currentType].r;
+    const clampedX = Math.max(r + 4, Math.min(W - r - 4, dropX));
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 117, 143, 0.25)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(clampedX, 42);
+    ctx.lineTo(clampedX, H);
+    ctx.stroke();
+    ctx.restore();
+
+    drawKitty(ctx, clampedX, 42, r, currentType);
+  }
+
+  // Render All Kitties
+  for (let c of cats) {
+    drawKitty(ctx, c.x, c.y, c.r, c.type, c.angle);
+  }
+
+  // Render Merge Sparkles
+  for (let p of particles) {
+    ctx.globalAlpha = p.life;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  updatePhysics();
+  requestAnimationFrame(render);
+}
+
+function updatePointer(e) {
+  const rect = canvas.getBoundingClientRect();
+  const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+  dropX = clientX - rect.left;
+}
+
+canvas.addEventListener('mousemove', updatePointer);
+canvas.addEventListener('touchmove', (e) => { e.preventDefault(); updatePointer(e); }, { passive: false });
+canvas.addEventListener('mousedown', (e) => { updatePointer(e); dropKitty(); });
+canvas.addEventListener('touchend', (e) => { dropKitty(); });
+
+function resetGame() {
+  cats = [];
+  particles = [];
+  score = 0;
+  scoreEl.textContent = '0';
+  currentType = 0;
+  nextType = 1;
+  canDrop = true;
+  gameOver = false;
+  dangerTimer = 0;
+  overlay.classList.remove('active');
+  drawNextPreview();
+}
+
+drawNextPreview();
+render();
+</script>
+</body>
+</html>

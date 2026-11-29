@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Khanjan's Pong</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@700;900&display=swap');
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #000;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    overflow: hidden;
+    font-family: 'Share Tech Mono', monospace;
+  }
+  #title {
+    font-family: 'Orbitron', sans-serif;
+    font-weight: 900;
+    font-size: clamp(14px, 2.5vw, 22px);
+    letter-spacing: 0.25em;
+    color: #fff;
+    text-transform: uppercase;
+    margin-bottom: 8px;
+    opacity: 0.7;
+  }
+  #score-display {
+    font-family: 'Orbitron', sans-serif;
+    font-size: clamp(14px, 2.5vw, 20px);
+    color: rgba(255,255,255,0.6);
+    letter-spacing: 0.15em;
+    margin-bottom: 8px;
+  }
+  canvas {
+    display: block;
+    border: 1px solid rgba(255,255,255,0.12);
+    box-shadow: 0 0 40px rgba(255,255,255,0.05);
+  }
+  #controls {
+    display: flex;
+    gap: 14px;
+    margin-top: 14px;
+  }
+  .ctrl-btn {
+    width: 70px;
+    height: 70px;
+    border: 2px solid rgba(255,255,255,0.35);
+    border-radius: 12px;
+    background: rgba(255,255,255,0.06);
+    color: #fff;
+    font-size: 28px;
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    touch-action: none;
+  }
+  .ctrl-btn.pressed {
+    background: rgba(255,255,255,0.22);
+    border-color: rgba(255,255,255,0.9);
+  }
+</style>
+</head>
+<body>
+
+<div id="title">Khanjan's Pong</div>
+<div id="score-display">YOU &nbsp;0 — 0&nbsp; CPU</div>
+<canvas id="c"></canvas>
+<div id="controls">
+  <button class="ctrl-btn" id="btn-up">▲</button>
+  <button class="ctrl-btn" id="btn-down">▼</button>
+</div>
+
+<script>
+// ── Canvas setup ──────────────────────────────────────────────────────────────
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+const SW = 1280, SH = 800;
+let scale = 1;
+
+function resize() {
+  const maxW = Math.min(window.innerWidth - 16, SW);
+  const maxH = Math.min(window.innerHeight - 180, SH);
+  scale = Math.min(maxW / SW, maxH / SH);
+  canvas.width  = Math.floor(SW * scale);
+  canvas.height = Math.floor(SH * scale);
+}
+resize();
+window.addEventListener('resize', resize);
+
+function s(v) { return v * scale; }
+
+// ── Game objects (flat, no OOP) ───────────────────────────────────────────────
+
+const b1 = { x: SW/2, y: SH/2, sx: 5, sy: 5, radius: 20 };
+
+const p1 = { height: 125, width: 25, posx: 0,        posy: SH/2 - 62, speed: 5 };
+const p2 = { height: 125, width: 25, posx: SW - 25,  posy: SH/2 - 62, speed: 5 };
+
+let scoreYou = 0, scoreCPU = 0;
+const scoreEl = document.getElementById('score-display');
+function updateScore() {
+  scoreEl.textContent = 'YOU  ' + scoreYou + ' — ' + scoreCPU + '  CPU';
+}
+
+// ── Input ─────────────────────────────────────────────────────────────────────
+const keys = {};
+window.addEventListener('keydown', e => { keys[e.code] = true;  });
+window.addEventListener('keyup',   e => { keys[e.code] = false; });
+
+function bindBtn(id, code) {
+  const btn = document.getElementById(id);
+  btn.addEventListener('pointerdown',  () => { keys[code] = true;  btn.classList.add('pressed'); });
+  btn.addEventListener('pointerup',    () => { keys[code] = false; btn.classList.remove('pressed'); });
+  btn.addEventListener('pointerleave', () => { keys[code] = false; btn.classList.remove('pressed'); });
+  btn.addEventListener('pointercancel',() => { keys[code] = false; btn.classList.remove('pressed'); });
+}
+bindBtn('btn-up',   'ArrowUp');
+bindBtn('btn-down', 'ArrowDown');
+
+// ── Logic functions ───────────────────────────────────────────────────────────
+
+function limitMove(p) {
+  if (p.posy + p.height >= SH) p.posy = SH - p.height;
+  if (p.posy < 0)              p.posy = 0;
+}
+
+function playerUpdate() {
+  if (keys['ArrowDown'] || keys['KeyS']) p1.posy += p1.speed;
+  if (keys['ArrowUp']   || keys['KeyW']) p1.posy -= p1.speed;
+  limitMove(p1);
+}
+
+function cpuUpdate() {
+  if (b1.y > p2.posy + p2.height / 2) p2.posy += p2.speed;
+  if (b1.y < p2.posy + p2.height / 2) p2.posy -= p2.speed;
+  limitMove(p2);
+}
+
+function ballUpdate() {
+  b1.x += b1.sx;
+  b1.y += b1.sy;
+
+  // top / bottom bounce
+  if (b1.y + b1.radius >= SH || b1.y - b1.radius <= 0) {
+    b1.sy *= -1;
+  }
+
+  // left boundary → CPU scores, reset ball position only
+  if (b1.x - b1.radius <= 0) {
+    scoreCPU++;
+    updateScore();
+    b1.x = SW / 2;
+    b1.y = SH / 2;
+    // sx and sy stay exactly the same
+  }
+
+  // right boundary → YOU score, reset ball position only
+  if (b1.x + b1.radius >= SW) {
+    scoreYou++;
+    updateScore();
+    b1.x = SW / 2;
+    b1.y = SH / 2;
+    // sx and sy stay exactly the same
+  }
+}
+
+function circleRect(cx, cy, r, rx, ry, rw, rh) {
+  const nx = Math.max(rx, Math.min(cx, rx + rw));
+  const ny = Math.max(ry, Math.min(cy, ry + rh));
+  const dx = cx - nx, dy = cy - ny;
+  return dx * dx + dy * dy <= r * r;
+}
+
+// ── Draw ──────────────────────────────────────────────────────────────────────
+function draw() {
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // center dashed line
+  ctx.setLineDash([s(14), s(10)]);
+  ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+  ctx.lineWidth = s(3);
+  ctx.beginPath();
+  ctx.moveTo(s(SW / 2), 0);
+  ctx.lineTo(s(SW / 2), s(SH));
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // ball
+  ctx.beginPath();
+  ctx.arc(s(b1.x), s(b1.y), s(b1.radius), 0, Math.PI * 2);
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+
+  // paddles
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.roundRect(s(p1.posx), s(p1.posy), s(p1.width), s(p1.height), s(5));
+  ctx.fill();
+  ctx.beginPath();
+  ctx.roundRect(s(p2.posx), s(p2.posy), s(p2.width), s(p2.height), s(5));
+  ctx.fill();
+}
+
+// ── Game loop ─────────────────────────────────────────────────────────────────
+function loop() {
+  requestAnimationFrame(loop);
+
+  // collision with p1
+  if (circleRect(b1.x, b1.y, b1.radius, p1.posx, p1.posy, p1.width, p1.height)) {
+    b1.x = p1.posx + p1.width + b1.radius + 1;
+    b1.sx *= -1;
+  }
+  // collision with p2
+  if (circleRect(b1.x, b1.y, b1.radius, p2.posx, p2.posy, p2.width, p2.height)) {
+    b1.x = p2.posx - b1.radius - 1;
+    b1.sx *= -1;
+  }
+
+  ballUpdate();
+  playerUpdate();
+  cpuUpdate();
+  draw();
+}
+
+loop();
+</script>
+</body>
+</html>
